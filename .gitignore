@@ -1,0 +1,7 @@
+zig-x86_64-windows-*/
+zig-cache/
+zig-out/
+fib_gui.exe
+lib/
+zig-x86_64-windows-0.16.0-dev.3133+5ec8e45f3/
+lib/
