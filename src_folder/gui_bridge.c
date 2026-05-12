@@ -1,149 +1,155 @@
-#include <gtk/gtk.h>
-#include <stdlib.h>
+#include <windows.h>
+#include <commctrl.h>
 #include <stdio.h>
-#include <string.h>
-#include "gui_bridge.h"
 
-typedef struct {
-    GtkWidget *entry;
-    GtkWidget *text_view;
-    GtkWidget *progress_bar;
-    GtkWidget *window;
-    GtkCssProvider *css_provider;
-    int is_dark;
-} Widgets;
+// Link to the Zig function
+extern void calculateFibonacci(int n, char* buffer);
 
-const char *dark_css = "window, box, label, entry, textview, text { background-color: #2e3440; color: #eceff4; font-family: monospace; }";
-const char *light_css = "window, box, label, entry, textview, text { background-color: #ffffff; color: #000000; font-family: monospace; }";
+// Global UI Handles
+HWND hInput, hOutput, hGenerate, hClear, hToggle, hProgress, hPercentText, hLabel, hTimerText;
+BOOL isDarkMode = FALSE;
+char resultBuffer[500000]; // Shared memory for Fibonacci result
 
-// Helper function to add two large numbers stored as strings
-char* add_big_numbers(const char* num1, const char* num2) {
-    int len1 = strlen(num1);
-    int len2 = strlen(num2);
-    int max_len = (len1 > len2 ? len1 : len2);
-    char* result = malloc(max_len + 2);
-    
-    int i = len1 - 1, j = len2 - 1, k = 0, carry = 0;
-    while (i >= 0 || j >= 0 || carry) {
-        int sum = carry + (i >= 0 ? num1[i--] - '0' : 0) + (j >= 0 ? num2[j--] - '0' : 0);
-        result[k++] = (sum % 10) + '0';
-        carry = sum / 10;
-    }
-    result[k] = '\0';
-    
-    // Reverse the result string
-    for (int low = 0, high = k - 1; low < high; low++, high--) {
-        char temp = result[low];
-        result[low] = result[high];
-        result[high] = temp;
-    }
-    return result;
+void ApplyTheme(HWND hwnd) {
+    InvalidateRect(hwnd, NULL, TRUE);
+    UpdateWindow(hwnd);
 }
 
-static void on_clear_clicked(GtkWidget *widget, gpointer data) {
-    Widgets *w = (Widgets *)data;
-    gtk_entry_set_text(GTK_ENTRY(w->entry), "");
-    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(w->text_view)), "", -1);
-    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(w->progress_bar), 0.0);
-    gtk_progress_bar_set_text(GTK_PROGRESS_BAR(w->progress_bar), "0%");
-}
+LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+    switch (uMsg) {
+        case WM_CREATE: {
+            // Row 1: Input and Timer Label
+            hLabel = CreateWindow("STATIC", "Enter the number:", WS_VISIBLE | WS_CHILD, 10, 15, 130, 20, hwnd, NULL, NULL, NULL);
+            hInput = CreateWindow("EDIT", "100", WS_VISIBLE | WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 145, 10, 100, 30, hwnd, NULL, NULL, NULL);
+            hTimerText = CreateWindow("STATIC", "Time Taken: 0.000s", WS_VISIBLE | WS_CHILD | SS_RIGHT, 250, 15, 150, 20, hwnd, NULL, NULL, NULL);
 
-static void on_toggle_mode(GtkWidget *widget, gpointer data) {
-    Widgets *w = (Widgets *)data;
-    w->is_dark = !w->is_dark;
-    gtk_css_provider_load_from_data(w->css_provider, w->is_dark ? dark_css : light_css, -1, NULL);
-}
+            // Row 2: Buttons
+            hGenerate = CreateWindow("BUTTON", "", WS_VISIBLE | WS_CHILD, 10, 50, 120, 35, hwnd, (HMENU)1, NULL, NULL);
+            hClear = CreateWindow("BUTTON", "", WS_VISIBLE | WS_CHILD, 140, 50, 100, 35, hwnd, (HMENU)2, NULL, NULL);
+            hToggle = CreateWindow("BUTTON", "", WS_VISIBLE | WS_CHILD, 250, 50, 110, 35, hwnd, (HMENU)3, NULL, NULL);
 
-static void on_generate_clicked(GtkWidget *widget, gpointer data) {
-    Widgets *w = (Widgets *)data;
-    int n = atoi(gtk_entry_get_text(GTK_ENTRY(w->entry)));
-    if (n <= 0) return;
+            // Set Icons using Wide-Character Hex Literals for compiler compatibility
+            SetWindowTextW(hGenerate, L"\x2699 Generate"); // Gear Symbol
+            SetWindowTextW(hClear, L"\xD83D\xDDD1 Clear");   // Trash Can Symbol
+            SetWindowTextW(hToggle, L"\x25D1 Theme");    // Circle/Mode Symbol
 
-    GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(w->text_view));
-    gtk_text_buffer_set_text(buffer, "Calculating... please wait for high terms.", -1);
-    
-    // Initial terms as strings
-    char *a = strdup("1");
-    char *b = strdup("1");
-    
-    // GtkTextIter for inserting text efficiently without freezing
-    GtkTextIter iter;
-    gtk_text_buffer_set_text(buffer, "", -1);
-    gtk_text_buffer_get_start_iter(buffer, &iter);
-
-    for (int i = 0; i < n; i++) {
-        // Insert current term into the text view
-        gtk_text_buffer_insert(buffer, &iter, a, -1);
-        if (i < n - 1) gtk_text_buffer_insert(buffer, &iter, ", ", -1);
-
-        // Calculate next term
-        char *next = add_big_numbers(a, b);
-        free(a);
-        a = b;
-        b = next;
-
-        // Progress and UI Heartbeat
-        if (i % 50 == 0 || i == n - 1) {
-            double percent = (double)(i + 1) / n;
-            gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(w->progress_bar), percent);
-            char label[32];
-            sprintf(label, "Progress: %.1f%%", percent * 100);
-            gtk_progress_bar_set_text(GTK_PROGRESS_BAR(w->progress_bar), label);
-            gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(w->progress_bar), TRUE);
-            while (gtk_events_pending()) gtk_main_iteration();
+            // Main Output Area
+            hOutput = CreateWindow("EDIT", "", WS_VISIBLE | WS_CHILD | WS_BORDER | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | ES_READONLY, 
+                                    10, 100, 365, 230, hwnd, NULL, NULL, NULL);
+            
+            // Progress Bar and Percent Label
+            hProgress = CreateWindowEx(0, PROGRESS_CLASS, NULL, WS_CHILD | WS_VISIBLE | PBS_SMOOTH, 10, 340, 365, 25, hwnd, NULL, NULL, NULL);
+            hPercentText = CreateWindow("STATIC", "0%", WS_VISIBLE | WS_CHILD | SS_CENTER, 150, 345, 80, 16, hwnd, NULL, NULL, NULL);
+            
+            // Fonts
+            HFONT hFont = CreateFont(20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Consolas");
+            HFONT hIconFont = CreateFont(18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI Symbol");
+            
+            SendMessage(hOutput, WM_SETFONT, (WPARAM)hFont, TRUE);
+            SendMessage(hInput, WM_SETFONT, (WPARAM)hFont, TRUE);
+            SendMessage(hGenerate, WM_SETFONT, (WPARAM)hIconFont, TRUE);
+            SendMessage(hClear, WM_SETFONT, (WPARAM)hIconFont, TRUE);
+            SendMessage(hToggle, WM_SETFONT, (WPARAM)hIconFont, TRUE);
+            break;
         }
+
+        case WM_SIZE: {
+            int width = LOWORD(lParam);
+            int height = HIWORD(lParam);
+            // Fully dynamic layout for Maximizing
+            MoveWindow(hOutput, 10, 100, width - 20, height - 180, TRUE);
+            MoveWindow(hProgress, 10, height - 40, width - 20, 25, TRUE);
+            MoveWindow(hPercentText, (width / 2) - 40, height - 35, 80, 16, TRUE);
+            MoveWindow(hTimerText, width - 170, 15, 150, 20, TRUE);
+            break;
+        }
+
+        case WM_COMMAND: {
+            if (LOWORD(wParam) == 1) { // Generate Action
+                char inVal[32], timeOut[64];
+                GetWindowText(hInput, inVal, 32);
+                int n = atoi(inVal);
+
+                // UI feedback before calculation
+                SetWindowText(hPercentText, "Working...");
+                SendMessage(hProgress, PBM_SETPOS, 10, 0);
+                UpdateWindow(hPercentText);
+                UpdateWindow(hProgress);
+
+                // High-resolution timer
+                LARGE_INTEGER frequency, start, end;
+                QueryPerformanceFrequency(&frequency);
+                QueryPerformanceCounter(&start);
+
+                calculateFibonacci(n, resultBuffer);
+                
+                QueryPerformanceCounter(&end);
+                double elapsed = (double)(end.QuadPart - start.QuadPart) / frequency.QuadPart;
+                
+                // Display Results
+                sprintf(timeOut, "Time Taken: %.4fs", elapsed);
+                SetWindowText(hTimerText, timeOut);
+                SetWindowText(hOutput, resultBuffer);
+                SendMessage(hProgress, PBM_SETPOS, 100, 0);
+                SetWindowText(hPercentText, "100%");
+            }
+            if (LOWORD(wParam) == 2) { // Clear Action
+                SetWindowText(hOutput, "");
+                SetWindowText(hTimerText, "Time Taken: 0.000s");
+                SendMessage(hProgress, PBM_SETPOS, 0, 0);
+                SetWindowText(hPercentText, "0%");
+            }
+            if (LOWORD(wParam) == 3) { // Theme Toggle
+                isDarkMode = !isDarkMode;
+                ApplyTheme(hwnd);
+            }
+            break;
+        }
+
+        case WM_CTLCOLORSTATIC: {
+            HDC hdc = (HDC)wParam;
+            if (lParam == (LPARAM)hPercentText) {
+                SetBkMode(hdc, TRANSPARENT);
+                return (LRESULT)GetStockObject(NULL_BRUSH);
+            }
+            if (isDarkMode) {
+                SetTextColor(hdc, RGB(0, 255, 255));
+                SetBkColor(hdc, RGB(30, 30, 30));
+                return (LRESULT)CreateSolidBrush(RGB(30, 30, 30));
+            }
+            break;
+        }
+
+        case WM_CTLCOLOREDIT: {
+            HDC hdc = (HDC)wParam;
+            if (isDarkMode) {
+                SetTextColor(hdc, RGB(0, 255, 255));
+                SetBkColor(hdc, RGB(30, 30, 30));
+                return (LRESULT)CreateSolidBrush(RGB(30, 30, 30));
+            }
+            break;
+        }
+
+        case WM_DESTROY: PostQuitMessage(0); break;
+        default: return DefWindowProc(hwnd, uMsg, wParam, lParam);
     }
-    free(a);
-    free(b);
+    return 0;
 }
 
-void run_fib_gui(void) {
-    gtk_init(NULL, NULL);
-    Widgets *w = g_malloc(sizeof(Widgets));
-    w->is_dark = 0;
-    w->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(w->window), "Fibonacci Generator (BigInt)");
-    gtk_window_set_default_size(GTK_WINDOW(w->window), 700, 550);
-    g_signal_connect(w->window, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrev, LPSTR lpCmd, int nShow) {
+    WNDCLASS wc = {0};
+    wc.lpfnWndProc = WindowProc;
+    wc.hInstance = hInstance;
+    wc.lpszClassName = "FibClass";
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    RegisterClass(&wc);
 
-    w->css_provider = gtk_css_provider_new();
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), 
-        GTK_STYLE_PROVIDER(w->css_provider), GTK_STYLE_PROVIDER_PRIORITY_USER);
-
-    GtkWidget *main_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_container_set_border_width(GTK_CONTAINER(main_vbox), 15);
-    gtk_container_add(GTK_CONTAINER(w->window), main_vbox);
-
-    GtkWidget *input_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    gtk_box_pack_start(GTK_BOX(input_hbox), gtk_label_new("Number of Terms:"), FALSE, FALSE, 0);
-    w->entry = gtk_entry_new();
-    gtk_box_pack_start(GTK_BOX(input_hbox), w->entry, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(main_vbox), input_hbox, FALSE, FALSE, 0);
-
-    GtkWidget *btn_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    GtkWidget *gen_btn = gtk_button_new_with_label("Generate");
-    GtkWidget *clr_btn = gtk_button_new_with_label("Clear");
-    GtkWidget *tgl_btn = gtk_button_new_with_label("Toggle Dark/Light");
-    gtk_box_pack_start(GTK_BOX(btn_hbox), gen_btn, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(btn_hbox), clr_btn, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(btn_hbox), tgl_btn, TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(main_vbox), btn_hbox, FALSE, FALSE, 0);
-
-    GtkWidget *scrolled = gtk_scrolled_window_new(NULL, NULL);
-    w->text_view = gtk_text_view_new();
-    gtk_text_view_set_editable(GTK_TEXT_VIEW(w->text_view), FALSE);
-    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(w->text_view), GTK_WRAP_WORD);
-    gtk_container_add(GTK_CONTAINER(scrolled), w->text_view);
-    gtk_box_pack_start(GTK_BOX(main_vbox), scrolled, TRUE, TRUE, 0);
-
-    w->progress_bar = gtk_progress_bar_new();
-    gtk_box_pack_start(GTK_BOX(main_vbox), w->progress_bar, FALSE, FALSE, 0);
-
-    g_signal_connect(gen_btn, "clicked", G_CALLBACK(on_generate_clicked), w);
-    g_signal_connect(clr_btn, "clicked", G_CALLBACK(on_clear_clicked), w);
-    g_signal_connect(tgl_btn, "clicked", G_CALLBACK(on_toggle_mode), w);
-
-    gtk_widget_show_all(w->window);
-    gtk_main();
-    g_free(w);
+    HWND hwnd = CreateWindow("FibClass", "Fibonacci Calculator", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 450, 450, NULL, NULL, hInstance, NULL);
+    
+    MSG msg;
+    while (GetMessage(&msg, NULL, 0, 0)) {
+        TranslateMessage(&msg);
+        DispatchMessage(&msg);
+    }
+    return 0;
 }
